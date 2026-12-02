@@ -1,0 +1,216 @@
+import { platforms } from './video.js';
+
+const motion = matchMedia('(prefers-reduced-motion: reduce)');
+const hero = document.querySelector('[data-hero-videos]');
+let syncHero;
+if (hero) {
+  const playlist = JSON.parse(hero.dataset.heroVideos);
+  const data = navigator.connection;
+  const video = document.createElement('video');
+  const visual = hero.querySelector('.hero-visual');
+  const toggle = hero.querySelector('.hero-toggle');
+  const [playIcon, pauseIcon] = toggle.children;
+  let clip = 0;
+  let inView = false;
+  let pausedByUser = false;
+  video.defaultMuted = true;
+  video.muted = true;
+  video.loop = playlist.length === 1;
+  video.playsInline = true;
+  video.preload = 'metadata';
+  video.addEventListener('playing', () => {
+    video.classList.add('is-playing');
+    playIcon.hidden = true;
+    pauseIcon.hidden = false;
+    toggle.setAttribute('aria-label', 'Приостановить фоновое видео');
+  });
+  video.addEventListener('pause', () => {
+    playIcon.hidden = false;
+    pauseIcon.hidden = true;
+    toggle.setAttribute('aria-label', 'Включить фоновое видео');
+  });
+  syncHero = () => {
+    toggle.hidden = motion.matches || Boolean(data?.saveData);
+    if (toggle.hidden) {
+      if (video.isConnected) {
+        video.pause();
+        video.remove();
+        video.removeAttribute('src');
+        video.load();
+        video.classList.remove('is-playing');
+      }
+      return;
+    }
+    if (!pausedByUser && inView && !document.hidden && !dialog.open) {
+      if (!video.isConnected) {
+        video.src = playlist[clip];
+        visual.append(video);
+      }
+      video.play().catch(() => {});
+    } else {
+      video.pause();
+    }
+  };
+  video.addEventListener('ended', () => {
+    clip = (clip + 1) % playlist.length;
+    video.src = playlist[clip];
+    syncHero();
+  });
+  toggle.addEventListener('click', () => {
+    pausedByUser = !video.paused;
+    syncHero();
+  });
+  new IntersectionObserver(([entry]) => {
+    inView = entry.isIntersecting;
+    syncHero();
+  }).observe(hero);
+  motion.addEventListener('change', syncHero);
+  document.addEventListener('visibilitychange', syncHero);
+}
+
+function countUp(counter) {
+  const finalValue = counter.textContent.trim();
+  const match = /^(\d+)([+%]?)$/.exec(finalValue);
+  if (!match || motion.matches) return;
+  const [, digits, suffix] = match;
+  const total = Number(digits);
+  if (!Number.isSafeInteger(total) || total === 0) return;
+
+  const duration = 2400;
+  let started;
+  let shown = 0;
+  counter.textContent = '0' + suffix;
+  counter.style.setProperty('--count-progress', '0%');
+  function tick(now) {
+    started ??= now;
+    const progress = Math.min((now - started) / duration, 1);
+    if (progress === 1 || motion.matches) {
+      counter.textContent = finalValue;
+      counter.style.removeProperty('--count-progress');
+      return;
+    }
+    const eased = progress * progress * (3 - 2 * progress);
+    const amount = total * eased;
+    const value = Math.floor(amount);
+    if (value !== shown) {
+      shown = value;
+      counter.textContent = value + suffix;
+    }
+    const colorProgress = Math.max(0, (amount - 1) / Math.max(1, total - 1));
+    counter.style.setProperty('--count-progress', (colorProgress * 100) + '%');
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+}
+
+const counters = document.querySelectorAll('.production-stats strong');
+if (counters.length && !motion.matches) {
+  const observer = new IntersectionObserver((entries, current) => {
+    for (const { target, isIntersecting, intersectionRatio } of entries) {
+      if (!isIntersecting || intersectionRatio < .5) continue;
+      current.unobserve(target);
+      countUp(target);
+    }
+  }, { threshold: .5 });
+  for (const counter of counters) observer.observe(counter);
+}
+
+const projects = new Map(JSON.parse(document.querySelector('#player-data').textContent).map(p => [p.id, p]));
+const dialog = document.querySelector('#player-dialog');
+const title = document.querySelector('#player-title');
+const options = document.querySelector('#player-sources');
+const view = document.querySelector('#player-view');
+const close = document.querySelector('#player-close');
+const original = document.querySelector('#player-original');
+const status = document.querySelector('#player-status');
+const full = document.querySelector('#player-fullscreen');
+const footer = document.querySelector('.player-footer');
+const canExpand = Boolean(view.requestFullscreen || document.createElement('video').webkitEnterFullscreen);
+let project;
+let opener;
+
+function stopPlayback() {
+  view.querySelector('video')?.pause();
+  view.replaceChildren();
+}
+
+function chooseSource(index) {
+  const source = project.sources[index];
+  const localAi = project.category === 'ai' && source.platform === 'file';
+  stopPlayback();
+  for (const button of options.children) button.setAttribute('aria-pressed', String(Number(button.dataset.source) === index));
+  view.style.setProperty('--video-ratio', project.ratio.replace(':', '/'));
+  view.style.setProperty('--video-aspect', String(project.ratio.split(':').reduce((width, height) => Number(width) / Number(height))));
+  view.classList.toggle('external', source.kind === 'frame');
+  footer.hidden = localAi;
+  original.hidden = localAi;
+  full.hidden = localAi || !canExpand;
+  original.href = source.platform === 'file' ? './media/' + source.original : source.original;
+  status.textContent = source.kind === 'frame'
+    ? 'Если плеер недоступен, ' + (project.sources.length > 1 ? 'смените источник или ' : '') + 'откройте оригинал.'
+    : '';
+  if (source.kind === 'frame') {
+    const frame = document.createElement('iframe');
+    frame.title = project.title + ' · ' + (source.label || platforms[source.platform]);
+    frame.referrerPolicy = 'strict-origin-when-cross-origin';
+    frame.allow = 'fullscreen; encrypted-media; picture-in-picture';
+    frame.allowFullscreen = true;
+    frame.src = source.src;
+    view.append(frame);
+    return;
+  }
+  const video = document.createElement('video');
+  video.controls = true;
+  video.playsInline = true;
+  video.preload = 'metadata';
+  if (project.preview) video.poster = './media/' + project.preview;
+  video.addEventListener('error', () => {
+    if (!video.isConnected) return;
+    footer.hidden = false;
+    status.textContent = localAi ? 'Видео не загрузилось.' : 'Видео не загрузилось. Попробуйте другой источник или откройте оригинал.';
+  });
+  video.src = source.platform === 'file' ? './media/' + source.src : source.src;
+  view.append(video);
+}
+
+document.addEventListener('click', event => {
+  const trigger = event.target.closest('[data-play]');
+  if (!trigger || !projects.has(trigger.dataset.play)) return;
+  project = projects.get(trigger.dataset.play);
+  opener = trigger;
+  title.textContent = project.title;
+  const names = project.sources.length > 1 ? project.sources.map(source => source.label || platforms[source.platform]) : [];
+  options.hidden = !names.length;
+  options.replaceChildren(...names.map((name, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.source = index;
+    button.textContent = names.filter(label => label === name).length > 1 ? name + ' · ' + (index + 1) : name;
+    return button;
+  }));
+  dialog.showModal();
+  syncHero?.();
+  chooseSource(0);
+});
+
+options.addEventListener('click', event => {
+  const trigger = event.target.closest('[data-source]');
+  if (trigger && trigger.getAttribute('aria-pressed') !== 'true') chooseSource(Number(trigger.dataset.source));
+});
+close.addEventListener('click', () => dialog.close());
+dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+dialog.addEventListener('close', () => {
+  stopPlayback();
+  if (document.fullscreenElement === view) document.exitFullscreen().catch(() => {});
+  opener?.focus();
+  syncHero?.();
+});
+full.addEventListener('click', async () => {
+  try {
+    if (document.fullscreenElement === view) await document.exitFullscreen();
+    else if (view.requestFullscreen) await view.requestFullscreen();
+    else view.querySelector('video')?.webkitEnterFullscreen();
+  } catch {
+    status.textContent = 'Полноэкранный режим доступен в самом плеере или на площадке.';
+  }
+});
