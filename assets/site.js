@@ -5,30 +5,21 @@ const android = navigator.userAgentData?.platform === 'Android' || /Android/i.te
 const ios = /iPhone|iPad|iPod/i.test(userAgent) || (/Macintosh/i.test(userAgent) && navigator.maxTouchPoints > 1);
 const androidIntent = android && /(?:Chrome|YaBrowser)\//i.test(userAgent);
 
-document.addEventListener('click', event => {
-  if ((!android && !ios) || event.defaultPrevented || event.button !== 0 ||
-      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-  const link = event.target.closest('a[href]');
-  if (!link || link.hasAttribute('download')) return;
+function prepareYoutubeLink(link) {
+  if ((!android && !ios) || link.hasAttribute('download')) return;
   const url = httpsUrl(link.href);
   if (!url || url.port || !/^(?:(?:www\.|m\.)?youtube\.com|youtu\.be)$/.test(url.hostname)) return;
 
-  // Keep the tap on the real link. Android's browser handles the intent fallback,
-  // and iOS can hand the HTTPS Universal Link to YouTube from the same tab.
-  const href = link.getAttribute('href');
-  const target = link.getAttribute('target');
+  // Set the destination before the tap so the browser can open the app directly.
   link.target = '_self';
   if (androidIntent) {
     link.href = 'intent:' + url.href.slice('https:'.length) +
-      '#Intent;scheme=https;package=com.google.android.youtube;S.browser_fallback_url=' +
+      '#Intent;action=android.intent.action.VIEW;scheme=https;package=com.google.android.youtube;S.browser_fallback_url=' +
       encodeURIComponent(url.href) + ';end';
   }
-  setTimeout(() => {
-    if (androidIntent) link.setAttribute('href', href);
-    if (target === null) link.removeAttribute('target');
-    else link.setAttribute('target', target);
-  }, 0);
-});
+}
+
+if (android || ios) document.querySelectorAll('a[href]').forEach(prepareYoutubeLink);
 
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const hero = document.querySelector('[data-hero-videos]');
@@ -175,7 +166,9 @@ function chooseSource(index) {
   footer.hidden = localAi;
   original.hidden = localAi;
   full.hidden = localAi || !canExpand;
+  original.target = '_blank';
   original.href = source.platform === 'file' ? './media/' + source.original : source.original;
+  prepareYoutubeLink(original);
   status.textContent = source.kind === 'frame'
     ? 'Если плеер недоступен, ' + (project.sources.length > 1 ? 'смените источник или ' : '') + 'откройте оригинал.'
     : '';
