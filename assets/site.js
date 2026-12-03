@@ -1,4 +1,34 @@
-import { platforms } from './video.js';
+import { httpsUrl, platforms } from './video.js';
+
+const userAgent = navigator.userAgent;
+const android = navigator.userAgentData?.platform === 'Android' || /Android/i.test(userAgent);
+const ios = /iPhone|iPad|iPod/i.test(userAgent) || (/Macintosh/i.test(userAgent) && navigator.maxTouchPoints > 1);
+const androidIntent = android && /(?:Chrome|YaBrowser)\//i.test(userAgent);
+
+document.addEventListener('click', event => {
+  if ((!android && !ios) || event.defaultPrevented || event.button !== 0 ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const link = event.target.closest('a[href]');
+  if (!link || link.hasAttribute('download')) return;
+  const url = httpsUrl(link.href);
+  if (!url || url.port || !/^(?:(?:www\.|m\.)?youtube\.com|youtu\.be)$/.test(url.hostname)) return;
+
+  // Keep the tap on the real link. Android's browser handles the intent fallback,
+  // and iOS can hand the HTTPS Universal Link to YouTube from the same tab.
+  const href = link.getAttribute('href');
+  const target = link.getAttribute('target');
+  link.target = '_self';
+  if (androidIntent) {
+    link.href = 'intent:' + url.href.slice('https:'.length) +
+      '#Intent;scheme=https;package=com.google.android.youtube;S.browser_fallback_url=' +
+      encodeURIComponent(url.href) + ';end';
+  }
+  setTimeout(() => {
+    if (androidIntent) link.setAttribute('href', href);
+    if (target === null) link.removeAttribute('target');
+    else link.setAttribute('target', target);
+  }, 0);
+});
 
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const hero = document.querySelector('[data-hero-videos]');

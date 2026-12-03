@@ -42,10 +42,12 @@ export function videoSource(value) {
     const params = new URLSearchParams({ autoplay: '0', playsinline: '1' });
     const time = url.searchParams.get('start') || url.searchParams.get('t');
     if (/^\d+s?$/.test(time ?? '')) params.set('start', time.replace(/s$/, ''));
+    const original = parts[0] === 'embed' ? new URL('https://www.youtube.com/watch' + url.search + url.hash) : url;
+    if (original !== url) original.searchParams.set('v', id);
     return {
       platform: 'youtube', kind: 'frame',
       src: 'https://www.youtube-nocookie.com/embed/' + id + '?' + params,
-      original: parts[0] === 'embed' ? 'https://www.youtube.com/watch?v=' + id : url.href,
+      original: original.href,
     };
   }
 
