@@ -167,6 +167,7 @@ dialog::backdrop { background: #090909dd; backdrop-filter: blur(7px); }
   .hero-inner { min-height: 570px; align-items: end; padding-block: 112px 69px; }
   .hero-visual { inset: 0; }
   .hero-visual img, .hero-visual video { object-position: 63% 45%; }
+  [data-hero-mobile-videos] .hero-visual video { object-position: center; }
   .hero::after { background: linear-gradient(0deg, #151618 0%, #151618eb 22%, #151618a8 50%, #15161808 93%), linear-gradient(90deg, #15161858, transparent 95%); }
   .hero h1 { font-size: clamp(52px, 12.7vw, 84px); }
   .hero-role { --profession-gap: .6em; display: flex; flex-wrap: wrap; column-gap: var(--profession-gap); overflow: hidden; margin-top: 19px; font-size: clamp(17px, 5vw, 20px); line-height: 1.3; }

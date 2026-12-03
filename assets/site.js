@@ -22,10 +22,14 @@ function prepareYoutubeLink(link) {
 if (android || ios) document.querySelectorAll('a[href]').forEach(prepareYoutubeLink);
 
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
-const hero = document.querySelector('[data-hero-videos]');
+const hero = document.querySelector('[data-hero-videos], [data-hero-mobile-videos]');
 let syncHero;
 if (hero) {
-  const playlist = JSON.parse(hero.dataset.heroVideos);
+  const desktopPlaylist = JSON.parse(hero.dataset.heroVideos ?? '[]');
+  const mobilePlaylist = JSON.parse(hero.dataset.heroMobileVideos ?? '[]');
+  const mobile = matchMedia('(max-width: 680px)');
+  const activePlaylist = () => mobile.matches && mobilePlaylist.length ? mobilePlaylist : desktopPlaylist;
+  let playlist = activePlaylist();
   const data = navigator.connection;
   const video = document.createElement('video');
   const visual = hero.querySelector('.hero-visual');
@@ -36,7 +40,6 @@ if (hero) {
   let pausedByUser = false;
   video.defaultMuted = true;
   video.muted = true;
-  video.loop = playlist.length === 1;
   video.playsInline = true;
   video.preload = 'metadata';
   video.addEventListener('playing', () => {
@@ -50,20 +53,23 @@ if (hero) {
     pauseIcon.hidden = true;
     toggle.setAttribute('aria-label', 'Включить фоновое видео');
   });
+  function removeVideo() {
+    if (!video.isConnected) return;
+    video.pause();
+    video.remove();
+    video.removeAttribute('src');
+    video.load();
+    video.classList.remove('is-playing');
+  }
   syncHero = () => {
-    toggle.hidden = motion.matches || Boolean(data?.saveData);
+    toggle.hidden = !playlist.length || motion.matches || Boolean(data?.saveData);
     if (toggle.hidden) {
-      if (video.isConnected) {
-        video.pause();
-        video.remove();
-        video.removeAttribute('src');
-        video.load();
-        video.classList.remove('is-playing');
-      }
+      removeVideo();
       return;
     }
     if (!pausedByUser && inView && !document.hidden && !dialog.open) {
       if (!video.isConnected) {
+        video.loop = playlist.length === 1;
         video.src = playlist[clip];
         visual.append(video);
       }
@@ -73,6 +79,7 @@ if (hero) {
     }
   };
   video.addEventListener('ended', () => {
+    if (!video.isConnected || !playlist.length) return;
     clip = (clip + 1) % playlist.length;
     video.src = playlist[clip];
     syncHero();
@@ -85,6 +92,14 @@ if (hero) {
     inView = entry.isIntersecting;
     syncHero();
   }).observe(hero);
+  mobile.addEventListener('change', () => {
+    const next = activePlaylist();
+    if (playlist === next) return;
+    playlist = next;
+    clip = 0;
+    removeVideo();
+    syncHero();
+  });
   motion.addEventListener('change', syncHero);
   document.addEventListener('visibilitychange', syncHero);
 }
