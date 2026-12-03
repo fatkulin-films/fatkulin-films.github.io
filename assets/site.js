@@ -162,8 +162,55 @@ const status = document.querySelector('#player-status');
 const full = document.querySelector('#player-fullscreen');
 const footer = document.querySelector('.player-footer');
 const canExpand = Boolean(view.requestFullscreen || document.createElement('video').webkitEnterFullscreen);
+const managedAndroidFullscreen = android && document.fullscreenEnabled && Boolean(view.requestFullscreen);
 let project;
 let opener;
+let scrollPosition;
+let fullscreenSession;
+let fullscreenExit = -Infinity;
+
+function fitDialog() {
+  if (!dialog.open) return;
+  const viewport = window.visualViewport;
+  if (viewport) {
+    const { width, height, offsetLeft, offsetTop } = viewport;
+    dialog.style.setProperty('--viewport-width', width + 'px');
+    dialog.style.setProperty('--viewport-height', height + 'px');
+    dialog.style.setProperty('--viewport-left', offsetLeft + 'px');
+    dialog.style.setProperty('--viewport-top', offsetTop + 'px');
+    dialog.style.setProperty('--viewport-right', Math.max(0, innerWidth - width - offsetLeft) + 'px');
+    dialog.style.setProperty('--viewport-bottom', Math.max(0, innerHeight - height - offsetTop) + 'px');
+  }
+  if (!fullscreenSession && scrollPosition && (scrollX !== scrollPosition.left || scrollY !== scrollPosition.top)) {
+    window.scrollTo(scrollPosition);
+  }
+}
+
+function updateFullscreen(active) {
+  if (!dialog.open) return;
+  if (active && !fullscreenSession) {
+    const video = view.querySelector('video');
+    fullscreenSession = { video, playing: Boolean(video && !video.paused && !video.ended) };
+  } else if (!active && fullscreenSession) {
+    const { video, playing } = fullscreenSession;
+    fullscreenSession = undefined;
+    fullscreenExit = performance.now();
+    requestAnimationFrame(() => {
+      fitDialog();
+      if (playing && dialog.open && !document.hidden && !fullscreenSession && video.isConnected && video.paused && !video.ended) {
+        video.play().catch(() => {});
+      }
+    });
+  }
+  fitDialog();
+}
+
+document.addEventListener('fullscreenchange', () => updateFullscreen(Boolean(view.contains(document.fullscreenElement))));
+window.addEventListener('resize', fitDialog);
+window.addEventListener('scroll', fitDialog, { passive: true });
+window.addEventListener('orientationchange', fitDialog);
+window.visualViewport?.addEventListener('resize', fitDialog);
+window.visualViewport?.addEventListener('scroll', fitDialog);
 
 function stopPlayback() {
   view.querySelector('video')?.pause();
@@ -179,8 +226,11 @@ function chooseSource(index) {
   view.style.setProperty('--video-aspect', String(project.ratio.split(':').reduce((width, height) => Number(width) / Number(height))));
   view.classList.toggle('external', source.kind === 'frame');
   footer.hidden = localAi;
+  const headerFullscreen = managedAndroidFullscreen && localAi;
+  if (headerFullscreen) close.before(full);
+  else footer.append(full);
   original.hidden = localAi;
-  full.hidden = localAi || !canExpand;
+  full.hidden = (localAi && !headerFullscreen) || !canExpand;
   original.target = '_blank';
   original.href = source.platform === 'file' ? './media/' + source.original : source.original;
   prepareYoutubeLink(original);
@@ -200,6 +250,14 @@ function chooseSource(index) {
   const video = document.createElement('video');
   video.controls = true;
   video.playsInline = true;
+  if (managedAndroidFullscreen) video.controlsList?.add('nofullscreen');
+  video.addEventListener('webkitbeginfullscreen', () => updateFullscreen(true));
+  video.addEventListener('webkitendfullscreen', () => updateFullscreen(false));
+  for (const event of ['play', 'pause']) video.addEventListener(event, () => {
+    if (fullscreenSession?.video === video && (view.contains(document.fullscreenElement) || video.webkitDisplayingFullscreen)) {
+      fullscreenSession.playing = !video.paused;
+    }
+  });
   video.preload = 'metadata';
   if (project.preview) video.poster = './media/' + project.preview;
   video.addEventListener('error', () => {
@@ -209,6 +267,15 @@ function chooseSource(index) {
   });
   video.src = source.platform === 'file' ? './media/' + source.src : source.src;
   view.append(video);
+  if (managedAndroidFullscreen) {
+    const exit = close.cloneNode(true);
+    exit.removeAttribute('id');
+    exit.removeAttribute('autofocus');
+    exit.classList.add('fullscreen-exit');
+    exit.setAttribute('aria-label', 'Выйти из полноэкранного режима');
+    exit.addEventListener('click', () => document.exitFullscreen().catch(() => {}));
+    view.append(exit);
+  }
 }
 
 document.addEventListener('click', event => {
@@ -226,7 +293,10 @@ document.addEventListener('click', event => {
     button.textContent = names.filter(label => label === name).length > 1 ? name + ' · ' + (index + 1) : name;
     return button;
   }));
+  scrollPosition = { left: scrollX, top: scrollY, behavior: 'instant' };
+  fullscreenExit = -Infinity;
   dialog.showModal();
+  fitDialog();
   syncHero?.();
   chooseSource(0);
 });
@@ -236,11 +306,28 @@ options.addEventListener('click', event => {
   if (trigger && trigger.getAttribute('aria-pressed') !== 'true') chooseSource(Number(trigger.dataset.source));
 });
 close.addEventListener('click', () => dialog.close());
-dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+dialog.addEventListener('click', event => {
+  if (event.target === dialog && !fullscreenSession && performance.now() - fullscreenExit > 300) dialog.close();
+});
+dialog.addEventListener('cancel', event => {
+  if (view.contains(document.fullscreenElement) || fullscreenSession || performance.now() - fullscreenExit < 300) {
+    event.preventDefault();
+    if (view.contains(document.fullscreenElement)) document.exitFullscreen().catch(() => {});
+  }
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && view.contains(document.fullscreenElement)) {
+    event.preventDefault();
+    document.exitFullscreen().catch(() => {});
+  }
+});
 dialog.addEventListener('close', () => {
+  if (view.contains(document.fullscreenElement)) document.exitFullscreen().catch(() => {});
+  fullscreenSession = undefined;
   stopPlayback();
-  if (document.fullscreenElement === view) document.exitFullscreen().catch(() => {});
-  opener?.focus();
+  opener?.focus({ preventScroll: true });
+  if (scrollPosition) window.scrollTo(scrollPosition);
+  scrollPosition = undefined;
   syncHero?.();
 });
 full.addEventListener('click', async () => {
