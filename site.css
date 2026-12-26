@@ -229,3 +229,35 @@ header{transition:opacity .28s}body:has(#viewer[open]) header{opacity:0}
 .case-art[data-strip]{pointer-events:none;user-select:none;contain:paint}
 .case-art[data-strip] img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover}
 .case-art[data-strip]:after{z-index:2}
+/* The stage keeps its original footprint in both the flex and grid layouts. */
+.case-art[data-strip].orbit {
+  isolation:isolate;overflow:visible;contain:none;
+  background:none;box-shadow:none;border-radius:0;
+  pointer-events:none;user-select:none
+}
+.case-art[data-strip].orbit::after {content:none}
+.orbit .orbit-tile {
+  display:block;position:absolute;left:50%;top:50%;
+  width:66%;height:auto;aspect-ratio:16/9;
+  border-radius:clamp(7px,.86vw,17px);overflow:hidden;
+  background:#08090b;
+  box-shadow:0 12px 24px -8px #0009,0 3px 7px -2px #0006;
+  transform-origin:center;pointer-events:none
+}
+.orbit .orbit-tile::after {
+  content:"";position:absolute;inset:0;
+  border-radius:inherit;box-shadow:inset 0 0 0 1px #ffffff25;
+  pointer-events:none
+}
+.case-art[data-strip].orbit .orbit-tile img {
+  position:absolute;inset:0;width:100%;height:100%;
+  display:block;object-fit:contain;pointer-events:none;
+  -webkit-user-drag:none
+}
+.orbit .orbit-shade {position:absolute;inset:0;background:#03050a;pointer-events:none}
+@media(max-width:710px) {
+  .orbit .orbit-tile {border-radius:clamp(7px,2.4vw,12px);box-shadow:0 9px 18px -6px #0009,0 2px 6px -2px #0007}
+}
+@media(min-width:500px) and (max-width:710px) {
+  .orbit .orbit-tile {border-radius:7px;max-width:141px}
+}
