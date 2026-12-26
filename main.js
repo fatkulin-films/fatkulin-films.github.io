@@ -3,11 +3,14 @@
 const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)],by=id=>document.getElementById(id);
 const R=window.REELS,n=R.length,pad=k=>String(k).padStart(2,'0'),clock=t=>Math.floor(t/60)+':'+pad(Math.floor(t%60)),length=t=>clock(Math.round(t));
 const modal=by('viewer'),shelf=by('catalog'),arc=by('arc'),v=by('player'),slider=by('seek'),retry=by('retry'),frame=$('.frame'),box=$('.playerbox');
+const fullscreenStage=document.createElement('div');fullscreenStage.className='ff-fullscreen-stage';while(box.firstChild)fullscreenStage.append(box.firstChild);box.append(fullscreenStage);
 const reduced=matchMedia('(prefers-reduced-motion: reduce)'),small=matchMedia('(max-width:940px)'),ico=id=>`<svg class="icon" aria-hidden="true"><use href="#i-${id}"/></svg>`;
 const ids=R.map(r=>r.id),index=x=>((x%n)+n)%n,esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function metric(k,...a){try{return window.FFMetrics?.[k]?.(...a)}catch{}}
 metric('bind',v);
 let focus=0,which=-1,kind='',source='',secs=0,gen=0,muted=false,returnTo=null,origin=null,waitTimer,toastTimer,swallow=false;
+let presentation=null,controlTimer=0;
+const fullscreenActive=()=>!!presentation;
 
 function info(t,ms=2400){clearTimeout(toastTimer);by('toast').toggleAttribute('data-copy',/^(https?|file):/.test(t));by('toast').textContent=t;if(t)toastTimer=setTimeout(()=>by('toast').textContent='',ms)}
 all('[data-link]').forEach(a=>{a.href=a.dataset.link;a.addEventListener('click',e=>{if(e.isTrusted)metric('contact',a.dataset.contact)})});
@@ -21,7 +24,7 @@ function sync(){
  const paused=v.paused||v.ended;button('play',paused?'play':'pause',paused?'Воспроизвести':'Пауза');
  button('audio',v.muted?'mute':'sound',v.muted?'Включить звук':'Выключить звук');
  by('screen').setAttribute('aria-label',paused?'Воспроизвести':'Пауза');
- const full=!!document.fullscreenElement||box.classList.contains("theatre");button('full',full?'shrink':'full',full?'Обычный размер':'Во весь экран');
+ const full=fullscreenActive();button('full',full?'shrink':'full',full?'Обычный размер':'Во весь экран');
  const dur=Number.isFinite(v.duration)&&v.duration>0?v.duration:secs;
  const time=v.currentTime||0;
  by('now').textContent=clock(time);by('duration').textContent=dur?length(dur):'–:––';
@@ -55,6 +58,7 @@ slider.addEventListener('input',()=>{
  try{v.currentTime=+slider.value}catch{}sync()
 });
 ['play','pause','timeupdate','durationchange','volumechange','loadedmetadata','seeked','ended'].forEach(ev=>v.addEventListener(ev,sync));
+['play','pause','ended'].forEach(ev=>v.addEventListener(ev,()=>{if(fullscreenActive())wakeFullscreenControls()}));
 v.onwaiting=()=>wait(true);v.onplaying=()=>{if(document.hidden||!modal.open){pause();return}wait(false);retry.hidden=true;revealVideo();sync()};
 v.onerror=()=>{if(modal.open&&source&&v.getAttribute('src')&&v.error)fallback(true)};
 
@@ -325,19 +329,138 @@ function loudness(){
 volume.oninput=()=>{try{v.volume=+volume.value}catch{}v.muted=muted=+volume.value===0;loudness();sync()};
 by('audio').onclick=()=>{if(v.muted&&!v.volume)v.volume=.7;v.muted=muted=!v.muted;loudness();sync()};
 v.addEventListener('volumechange',loudness);loudness();
-v.addEventListener('loadedmetadata',()=>{if(v.videoWidth)box.style.setProperty('--ratio',v.videoWidth/v.videoHeight)});
+function mediaOrientation(){
+ if(!v.videoWidth||!v.videoHeight)return kind==='film'?'landscape':'portrait';
+ return v.videoWidth>v.videoHeight?'landscape':'portrait'
+}
+function fitScreen(){
+ const s=presentation;if(!s||s.mode==='native')return;
+ const wide=s.orientation==='landscape';
+ const rotate=s.mobile&&(innerWidth>innerHeight)!==wide;
+ fullscreenStage.classList.toggle('ff-rotate',rotate);
+ fullscreenStage.classList.toggle('ff-landscape-fallback',rotate&&wide);
+ fullscreenStage.classList.toggle('ff-portrait-fallback',rotate&&!wide);
+ frame.classList.toggle('ff-landscape-fallback',rotate&&wide)
+}
+function describeMedia(){
+ const orientation=mediaOrientation(),wide=orientation==='landscape';
+ frame.classList.toggle('ff-landscape',wide);frame.classList.toggle('ff-portrait',!wide);
+ if(v.videoWidth&&v.videoHeight)box.style.setProperty('--ratio',v.videoWidth/v.videoHeight);
+ if(!presentation)return;
+ const changed=orientation!==presentation.orientation;
+ presentation.orientation=orientation;
+ modal.classList.toggle('is-landscape-fullscreen',wide);modal.classList.toggle('is-portrait-fullscreen',!wide);
+ fitScreen();if(changed)lockScreen(presentation)
+}
+v.addEventListener('loadedmetadata',describeMedia);
+v.addEventListener('resize',()=>{if(v.videoWidth)describeMedia()});
 v.addEventListener('seeked',()=>{if(modal.open&&v.readyState>=2)still.classList.add('hide')});
 function adapt(){cancelFlight();size();view();marker();wake()}
-function fullChanged(){box.classList.remove('theatre');sync();adapt()}
-document.addEventListener('fullscreenchange',fullChanged);
-by('full').onclick=async()=>{
- if(closing)return;
- if(document.fullscreenElement){await document.exitFullscreen().catch(()=>{});return}
- if(!box.classList.contains('theatre')&&document.fullscreenEnabled&&box.requestFullscreen){
-  try{await box.requestFullscreen();return}catch{}
- }
- box.classList.toggle('theatre');sync();adapt()
+function lockScreen(s){
+ if(!s.mobile||s.mode!=='api'||!screen.orientation?.lock)return;
+ // Some browsers fulfil lock() even while rotation is disabled. Layout follows
+ // the actual viewport, including when a resize arrives after the promise.
+ try{
+  s.requested=true;
+  Promise.resolve(screen.orientation.lock(s.orientation)).then(()=>{
+   if(s===presentation)fitScreen();
+   else if(!presentation?.requested){try{screen.orientation.unlock()}catch{}}
+  },()=>{if(s===presentation)fitScreen()})
+ }catch{fitScreen()}
 }
+function wakeFullscreenControls(){
+ const s=presentation;if(!s)return;
+ clearTimeout(controlTimer);box.classList.remove('ff-controls-hidden');
+ if(v.paused||v.ended||s.mode==='native')return;
+ controlTimer=setTimeout(()=>{
+  if(presentation!==s||v.paused||v.ended||s.holding||s.keyboard)return;
+  box.classList.add('ff-controls-hidden')
+ },3100)
+}
+function leaveFullscreen(fromHistory=false,nativeEnded=false){
+ const s=presentation;if(!s)return;
+ presentation=null;clearTimeout(controlTimer);
+ if(s.mode==='native'&&!nativeEnded){try{v.webkitExitFullscreen?.()}catch{}}
+ if(s.requested){try{screen.orientation.unlock()}catch{}}
+ if(document.fullscreenElement===box)document.exitFullscreen().catch(()=>{});
+ if(s.mode==='native')v.controls=s.oldControls;
+ fullscreenStage.classList.remove('ff-rotate','ff-portrait-fallback','ff-landscape-fallback');
+ frame.classList.remove('ff-landscape-fallback');
+ box.classList.remove('ff-native','theatre','ff-controls-hidden');
+ modal.classList.remove('is-fullscreen','is-landscape-fullscreen','is-portrait-fullscreen');
+ if(!fromHistory&&s.marker&&history.state?.ffLandscape===s.marker)history.back();
+ by('back').setAttribute('aria-label','Закрыть');by('back').title='Закрыть (Esc)';
+ sync();wake();
+ const restorePosition=()=>{
+  if(presentation||closing||!modal.open||s.source!==source)return;
+  if(Math.abs(scrollY-s.y)>1)scrollTo({top:s.y,behavior:'instant'})
+ };
+ restorePosition();requestAnimationFrame(restorePosition);setTimeout(restorePosition,420)
+}
+function showScreen(s,mode){
+ if(presentation!==s)return;
+ s.mode=mode;modal.classList.add('is-fullscreen');
+ box.classList.toggle('ff-native',mode==='native');box.classList.toggle('theatre',mode==='fallback');
+ by('back').setAttribute('aria-label','Выйти из полноэкранного режима');by('back').title='Выйти из полноэкранного режима';
+ describeMedia();wakeFullscreenControls();sync();wake()
+}
+async function enterFullscreen(){
+ if(closing||!modal.open)return;
+ if(presentation){leaveFullscreen();return}
+ cancelFlight();
+ const mobile=(matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0)&&Math.min(innerWidth,innerHeight)<1100;
+ const s=presentation={mode:'entering',mobile,y:scrollY,source,orientation:mediaOrientation(),oldControls:v.controls};
+ const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+ if(ios&&typeof v.webkitEnterFullscreen==='function'&&v.readyState>=1){
+  try{
+   showScreen(s,'native');v.controls=true;v.webkitEnterFullscreen();
+   setTimeout(()=>{if(s===presentation&&s.mode==='native'&&!s.began&&!v.webkitDisplayingFullscreen){v.controls=s.oldControls;softwareScreen(s)}},1000);
+   return
+  }catch{v.controls=s.oldControls;s.mode='entering'}
+ }
+ if(document.fullscreenEnabled&&box.requestFullscreen){
+  try{
+   await box.requestFullscreen({navigationUI:'hide'});
+   if(s!==presentation){if(!presentation&&document.fullscreenElement===box)document.exitFullscreen().catch(()=>{});return}
+   if(document.fullscreenElement===box){showScreen(s,'api');lockScreen(s);return}
+  }catch{/* Embedded views may deny fullscreen even when the API is present. */}
+ }
+ softwareScreen(s)
+}
+function softwareScreen(s){
+ if(s!==presentation)return;
+ // Browser fullscreen owns its Back action. Only a software surface needs a history entry.
+ try{s.marker='ff-'+Date.now();history.pushState({...history.state,ffLandscape:s.marker},'',location.href)}catch{s.marker=null}
+ showScreen(s,'fallback')
+}
+document.addEventListener('fullscreenchange',()=>{
+ if(presentation?.mode==='api'&&document.fullscreenElement!==box)leaveFullscreen();
+ else fitScreen()
+});
+v.addEventListener('webkitbeginfullscreen',()=>{if(presentation)presentNative()});
+function presentNative(){presentation.began=true;showScreen(presentation,'native')}
+v.addEventListener('webkitendfullscreen',()=>{if(presentation?.mode==='native')leaveFullscreen(false,true)});
+window.addEventListener('popstate',e=>{
+ const s=presentation;if(s?.marker&&s.marker!==e.state?.ffLandscape)leaveFullscreen(true)
+});
+window.addEventListener('resize',fitScreen,{passive:true});
+window.visualViewport?.addEventListener('resize',fitScreen,{passive:true});
+screen.orientation?.addEventListener?.('change',fitScreen);
+by('full').onclick=enterFullscreen;
+box.addEventListener('pointerdown',e=>{
+ const s=presentation;if(!s)return;
+ s.keyboard=false;s.holding=true;s.reveal=box.classList.contains('ff-controls-hidden')&&e.pointerType!=='mouse';
+ wakeFullscreenControls()
+},true);
+box.addEventListener('click',e=>{
+ if(presentation?.reveal){presentation.reveal=false;e.preventDefault();e.stopImmediatePropagation()}
+},true);
+for(const event of ['pointerup','pointercancel'])window.addEventListener(event,()=>{
+ if(!presentation?.holding)return;
+ presentation.holding=false;wakeFullscreenControls()
+},true);
+box.addEventListener('pointermove',e=>{if(presentation&&e.pointerType==='mouse'){presentation.keyboard=false;wakeFullscreenControls()}},{passive:true});
+box.addEventListener('keydown',()=>{if(presentation){presentation.keyboard=true;presentation.reveal=false;wakeFullscreenControls()}},true);
 function appear(from){
  if(reduced.matches||!frame.animate)return;
  const dur=from?tokens.open:220,epoch=++flightId,initial=from?flyTransform(from,frame.getBoundingClientRect()):'scale(.965)';
@@ -351,6 +474,7 @@ function appear(from){
  end.onfinish=()=>{if(epoch===flightId)cancelFlight()}
 }
 function setWork(item,i,autoplay,from){
+ if(presentation)leaveFullscreen(true);
  const opened=modal.open;closing=false;cancelFlight();stopPreview(true);gen++;v.pause();wait(false);info('');retry.hidden=true;
  which=i;kind=i>=0?'reel':'film';metric('select',item.id,kind);
  speed=stopped?0:speed;swallow=false;holdPointer=true;keyhold=hover=false;
@@ -375,6 +499,7 @@ function recenter(){
 }
 function finishClose(){
  if(!modal.open)return;
+ if(fullscreenActive())leaveFullscreen(true);
  closing=false;gen++;v.pause();v.removeAttribute('src');v.removeAttribute('poster');still.removeAttribute('src');v.load();source='';wait(false);info('');
  recenter();let dest=fromGrid?by('all'):target();
  if(!rectOf(dest))dest=by('all');
@@ -386,6 +511,7 @@ function finishClose(){
 }
 function dismiss(){
  if(!modal.open||closing)return;
+ if(presentation)leaveFullscreen(true);
  let matrix=getComputedStyle(frame).transform,dim=getComputedStyle(ambient).opacity;
  cancelFlight();closing=true;speed=0;pause();metric('close');wake();
  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
@@ -403,16 +529,17 @@ function dismiss(){
  end.onfinish=()=>{if(epoch===flightId){finishClose();cancelFlight()}}
 }
 function back(){
+ if(fullscreenActive()){leaveFullscreen();return}
  if(closing)return;
  let ff=history.state?.ff&&history.state.base,anchor=kind==='film'?'#'+returnTo.closest('.chapter').id:'#reels';
  dismiss();if(ff)history.back();else history.replaceState(null,'',location.pathname+location.search+anchor)
 }
-modal.addEventListener('cancel',e=>{e.preventDefault();if(box.classList.contains('theatre'))fullChanged();else back()});
-by('back').onclick=back;
+modal.addEventListener('cancel',e=>{e.preventDefault();if(fullscreenActive())leaveFullscreen();else back()});
+by('back').onclick=()=>fullscreenActive()?leaveFullscreen():back();
 let outside=false;
 const free=e=>[modal,box,ambient].includes(e.target);
 modal.addEventListener('pointerdown',e=>outside=free(e));
-modal.addEventListener('click',e=>{if(outside&&free(e)&&!document.fullscreenElement&&!box.classList.contains('theatre'))back();outside=false});
+modal.addEventListener('click',e=>{if(outside&&free(e)&&!fullscreenActive()&&!box.classList.contains('theatre'))back();outside=false});
 function restore(){
  const [key,id]=location.hash.slice(1).split('/');
  if(!closing&&modal.open&&((key==='reel'&&id===R[which]?.id)||(key==='film'&&source.endsWith('/'+id+'.mp4'))))return;
@@ -427,7 +554,7 @@ function restore(){
  }else dismiss()
 }
 window.addEventListener('popstate',restore);window.addEventListener('hashchange',restore);
-function suspend(){stopPreview(true);if(modal.open){pause();cancelFlight();if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})}wake()}
+function suspend(){stopPreview(true);if(modal.open&&presentation?.mode!=='native'){pause();cancelFlight();if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})}wake()}
 document.addEventListener('visibilitychange',()=>{html.classList.toggle('sleep',document.hidden);if(document.hidden)suspend();else resume()});
 window.addEventListener('pagehide',suspend);window.addEventListener('pageshow',wake);
 document.addEventListener('keydown',e=>{
